@@ -108,58 +108,125 @@ def _rounded_mask(size: Tuple[int, int], radius: int) -> Image.Image:
     return mask
 
 
+def get_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
+    font_names = []
+    if bold:
+        font_names = ["Helvetica-Bold", "Arial Bold", "Arial-BoldMT"]
+    else:
+        font_names = ["Helvetica", "Arial", "ArialMT"]
+    
+    # Try loading system fonts
+    for name in font_names:
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+            
+    # Fallback to default
+    return ImageFont.load_default()
+
+
 def build_frame(
     img: Image.Image,
     info: ExifInfo,
     margin_ratio: float = 0.08,
 ) -> Image.Image:
     w, h = img.size
+    
+    # improved metrics
     margin = int(max(w, h) * margin_ratio)
-    text_area = int(max(w, h) * 0.12)
+    
+    # bottom text area, slightly larger to accommodate better typography
+    text_area_height = int(max(w, h) * 0.13)
+    
     canvas_w = w + margin * 2
-    canvas_h = h + margin * 2 + text_area
-
-    bg = Image.new("RGB", (canvas_w, canvas_h), (245, 245, 245))
-
-    radius = int(min(w, h) * 0.008)
-    shadow_offset = int(margin * 0.15)
-    shadow = Image.new("RGBA", (w, h), (0, 0, 0, 140)).filter(
-        ImageFilter.GaussianBlur(radius=int(radius * 1.6))
-    )
-    shadow_mask = _rounded_mask((w, h), radius)
-    shadow.putalpha(shadow_mask)
+    canvas_h = h + margin * 2 + text_area_height
+    
+    # slightly off-white background for "paper" feel
+    bg_color = (250, 250, 250)
+    bg = Image.new("RGB", (canvas_w, canvas_h), bg_color)
+    
+    # Draw Shadow
+    radius = int(min(w, h) * 0.005)
+    
+    # softer shadow: less offset, more blur, less opacity
+    shadow_offset = int(margin * 0.02) 
+    shadow_opacity = 50 
+    
+    shadow = Image.new("RGBA", (w, h), (0, 0, 0, shadow_opacity))
+    
+    # blur shadow significantly more for a "soft light" feel
+    blur_radius = int(max(w, h) * 0.025)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=blur_radius))
+    
+    # Compose shadow
     bg.paste(
         shadow,
         (margin + shadow_offset, margin + shadow_offset),
         shadow,
     )
-
+    
+    # Draw Image
     frame = img.convert("RGBA")
-    frame_mask = _rounded_mask((w, h), radius)
-    frame.putalpha(frame_mask)
     bg.paste(frame, (margin, margin), frame)
-
+    
+    # Draw Text
     draw = ImageDraw.Draw(bg)
-    font = ImageFont.load_default()
-
-    lines = []
-    if info.model:
-        lines.append(info.model)
-    parts = [
-        p
-        for p in [info.focal, info.aperture, info.shutter, info.iso]
-        if p
-    ]
-    if parts:
-        lines.append(" ".join(parts))
-
-    if lines:
-        text_y = margin + h + int(text_area * 0.25)
-        for i, text in enumerate(lines):
-            text_w = draw.textlength(text, font=font)
-            x = (canvas_w - text_w) / 2
-            y = text_y + i * 16
-            draw.text((x, y), text, fill=(30, 30, 30), font=font)
+    
+    # Calculate font sizes
+    base_size = int(max(w, h) * 0.02)
+    font_main = get_font(int(base_size * 1.2), bold=True)
+    font_sub = get_font(int(base_size * 0.8), bold=False)
+    
+    text_color_main = (20, 20, 20)
+    text_color_sub = (100, 100, 100)
+    
+    # Center lines below image
+    center_x = canvas_w // 2
+    
+    # Line 1: Camera Model
+    model_text = info.model if info.model else ""
+    if model_text:
+        model_text = model_text.replace("NIKON", "Nikon").strip()
+    
+    # Line 2: Shooting Data
+    # 50mm f/1.8 1/1000s ISO 100
+    parts = []
+    if info.focal: parts.append(info.focal)
+    if info.aperture: parts.append(info.aperture)
+    if info.shutter: parts.append(info.shutter)
+    if info.iso: parts.append(f"ISO{info.iso}")
+    
+    stats_text = " ".join(parts)
+    
+    # Draw logic
+    # Calculate vertical positions to center the block in the text area
+    # Text area starts at margin + h
+    text_area_start = margin + h
+    
+    # Allow some breathing room below image
+    padding_top = int(text_area_height * 0.15)
+    
+    current_y = text_area_start + padding_top
+    
+    if model_text:
+        draw.text(
+            (center_x, current_y),
+            model_text,
+            fill=text_color_main,
+            font=font_main,
+            anchor="mt" # Middle Top
+        )
+        current_y += int(base_size * 1.6) # Line spacing
+        
+    if stats_text:
+        draw.text(
+            (center_x, current_y),
+            stats_text,
+            fill=text_color_sub,
+            font=font_sub,
+            anchor="mt"
+        )
 
     return bg
 

@@ -2,139 +2,243 @@ import os
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-
-from PIL import Image, ImageTk
+from typing import List
 
 from main import build_frame, load_image, read_exif
-
 
 class NikonPhotoFrameApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("Nikon Photo Frame")
-        self.geometry("980x680")
-        self.minsize(900, 620)
-
-        self.input_path = tk.StringVar()
-        self.output_path = tk.StringVar()
+        self.title("Nikon Photo Frame - Batch Processor")
+        self.geometry("600x500")
+        self.minsize(500, 400)
+        
+        # Data
+        self.file_list: List[str] = []
+        self.output_dir = tk.StringVar()
         self.margin_ratio = tk.DoubleVar(value=0.08)
-
-        self._preview_image = None
-        self._preview_output = None
-
+        self.is_processing = False
+        
+        self._setup_styles()
         self._build_ui()
+        
+    def _setup_styles(self) -> None:
+        style = ttk.Style()
+        style.theme_use('clam')  # Use a theme that supports more customization
+        
+        # Colors
+        bg_color = "#f5f5f7"
+        fg_color = "#333333"
+        accent_color = "#007aff"
+        
+        self.configure(bg=bg_color)
+        
+        style.configure(
+            "TFrame", 
+            background=bg_color
+        )
+        style.configure(
+            "TLabel", 
+            background=bg_color, 
+            foreground=fg_color, 
+            font=("Helvetica", 12)
+        )
+        style.configure(
+            "TButton", 
+            font=("Helvetica", 12),
+            padding=6
+        )
+        style.configure(
+            "Accent.TButton", 
+            foreground="white", 
+            background=accent_color,
+            font=("Helvetica", 12, "bold")
+        )
+        style.map(
+            "Accent.TButton",
+            background=[("active", "#0062cc"), ("disabled", "#cccccc")]
+        )
+        style.configure(
+            "TLabelframe",
+            background=bg_color,
+            foreground=fg_color
+        )
+        style.configure(
+            "TLabelframe.Label",
+            background=bg_color,
+            foreground=fg_color,
+            font=("Helvetica", 11, "bold")
+        )
 
     def _build_ui(self) -> None:
-        root = ttk.Frame(self, padding=12)
-        root.pack(fill=tk.BOTH, expand=True)
-
-        control = ttk.LabelFrame(root, text="输入与参数", padding=12)
-        control.pack(fill=tk.X)
-
-        file_row = ttk.Frame(control)
-        file_row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(file_row, text="输入图片").pack(side=tk.LEFT)
-        ttk.Entry(file_row, textvariable=self.input_path, width=60).pack(
-            side=tk.LEFT, padx=8, fill=tk.X, expand=True
-        )
-        ttk.Button(file_row, text="选择...", command=self._pick_input).pack(side=tk.LEFT)
-
-        out_row = ttk.Frame(control)
-        out_row.pack(fill=tk.X, pady=(0, 8))
-        ttk.Label(out_row, text="输出路径").pack(side=tk.LEFT)
-        ttk.Entry(out_row, textvariable=self.output_path, width=60).pack(
-            side=tk.LEFT, padx=8, fill=tk.X, expand=True
-        )
-        ttk.Button(out_row, text="保存为...", command=self._pick_output).pack(
-            side=tk.LEFT
-        )
-
-        param_row = ttk.Frame(control)
-        param_row.pack(fill=tk.X)
-        ttk.Label(param_row, text="相框边距").pack(side=tk.LEFT)
+        main_container = ttk.Frame(self, padding=20)
+        main_container.pack(fill=tk.BOTH, expand=True)
+        
+        # --- Settings Section ---
+        settings_frame = ttk.LabelFrame(main_container, text="设置", padding=15)
+        settings_frame.pack(fill=tk.X, pady=(0, 15))
+        
+        # Margin Slider
+        margin_row = ttk.Frame(settings_frame)
+        margin_row.pack(fill=tk.X, pady=(0, 5))
+        ttk.Label(margin_row, text="相框边距:").pack(side=tk.LEFT)
         ttk.Scale(
-            param_row,
-            from_=0.03,
-            to=0.18,
-            variable=self.margin_ratio,
-            orient=tk.HORIZONTAL,
-        ).pack(side=tk.LEFT, padx=8, fill=tk.X, expand=True)
-        ttk.Label(param_row, textvariable=self.margin_ratio, width=5).pack(side=tk.LEFT)
+            margin_row, 
+            from_=0.03, 
+            to=0.18, 
+            variable=self.margin_ratio, 
+            orient=tk.HORIZONTAL
+        ).pack(side=tk.LEFT, padx=10, fill=tk.X, expand=True)
+        ttk.Label(margin_row, textvariable=self.margin_ratio, width=5).pack(side=tk.LEFT)
 
-        action_row = ttk.Frame(control)
-        action_row.pack(fill=tk.X, pady=(10, 0))
-        ttk.Button(action_row, text="生成相框", command=self._generate).pack(
-            side=tk.RIGHT
+        # Output Directory
+        out_row = ttk.Frame(settings_frame)
+        out_row.pack(fill=tk.X, pady=(5, 0))
+        ttk.Label(out_row, text="输出目录:").pack(side=tk.LEFT)
+        self.entry_out = ttk.Entry(out_row, textvariable=self.output_dir)
+        self.entry_out.pack(side=tk.LEFT, padx=10, fill=tk.X, expand=True)
+        ttk.Button(out_row, text="浏览...", command=self._pick_output_dir).pack(side=tk.LEFT)
+        
+        # --- File List Section ---
+        list_frame = ttk.LabelFrame(main_container, text="待处理照片", padding=15)
+        list_frame.pack(fill=tk.BOTH, expand=True)
+        
+        # Toolbar
+        toolbar = ttk.Frame(list_frame)
+        toolbar.pack(fill=tk.X, pady=(0, 10))
+        ttk.Button(toolbar, text="添加照片...", command=self._add_photos).pack(side=tk.LEFT, padx=(0, 10))
+        ttk.Button(toolbar, text="清空列表", command=self._clear_list).pack(side=tk.LEFT)
+        self.lbl_count = ttk.Label(toolbar, text="0 张照片")
+        self.lbl_count.pack(side=tk.RIGHT)
+        
+        # Listbox with scrollbar
+        list_scroll = ttk.Frame(list_frame)
+        list_scroll.pack(fill=tk.BOTH, expand=True)
+        
+        scrollbar = ttk.Scrollbar(list_scroll)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        
+        self.listbox = tk.Listbox(
+            list_scroll, 
+            selectmode=tk.EXTENDED, 
+            yscrollcommand=scrollbar.set,
+            font=("Helvetica", 11),
+            bg="white",
+            bd=1,
+            relief="solid",
+            highlightthickness=0
         )
+        self.listbox.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.config(command=self.listbox.yview)
+        
+        # --- Action Section ---
+        action_frame = ttk.Frame(main_container, padding=(0, 15, 0, 0))
+        action_frame.pack(fill=tk.X)
+        
+        self.progress_var = tk.DoubleVar()
+        self.progress_bar = ttk.Progressbar(
+            action_frame, 
+            variable=self.progress_var, 
+            maximum=100
+        )
+        self.progress_bar.pack(fill=tk.X, pady=(0, 10))
+        
+        self.btn_process = ttk.Button(
+            action_frame, 
+            text="开始批量处理", 
+            style="Accent.TButton", 
+            command=self._start_processing
+        )
+        self.btn_process.pack(fill=tk.X, ipady=5)
+        
+        self.status_var = tk.StringVar(value="准备就绪")
+        ttk.Label(action_frame, textvariable=self.status_var, font=("Helvetica", 10), foreground="#666").pack(pady=(5, 0))
 
-        preview = ttk.LabelFrame(root, text="预览", padding=12)
-        preview.pack(fill=tk.BOTH, expand=True, pady=(12, 0))
-
-        self.preview_label = ttk.Label(preview, text="请选择图片后生成预览")
-        self.preview_label.pack(fill=tk.BOTH, expand=True)
-
-    def _pick_input(self) -> None:
+    def _pick_output_dir(self) -> None:
+        path = filedialog.askdirectory()
+        if path:
+            self.output_dir.set(path)
+            
+    def _add_photos(self) -> None:
         filetypes = [
             ("Images", "*.jpg *.jpeg *.png *.tif *.tiff *.nef *.cr2 *.cr3 *.arw *.dng *.rw2 *.orf *.raf"),
             ("All files", "*.*"),
         ]
-        path = filedialog.askopenfilename(title="选择图片", filetypes=filetypes)
-        if path:
-            self.input_path.set(path)
-            if not self.output_path.get():
-                base, _ = os.path.splitext(path)
-                self.output_path.set(f"{base}_framed.jpg")
+        paths = filedialog.askopenfilenames(title="选择照片", filetypes=filetypes)
+        if paths:
+            for path in paths:
+                if path not in self.file_list:
+                    self.file_list.append(path)
+                    self.listbox.insert(tk.END, os.path.basename(path))
+            self._update_count()
+            
+    def _clear_list(self) -> None:
+        self.file_list.clear()
+        self.listbox.delete(0, tk.END)
+        self._update_count()
+        
+    def _update_count(self) -> None:
+        self.lbl_count.config(text=f"{len(self.file_list)} 张照片")
 
-    def _pick_output(self) -> None:
-        path = filedialog.asksaveasfilename(
-            title="保存输出",
-            defaultextension=".jpg",
-            filetypes=[("JPEG", "*.jpg"), ("PNG", "*.png"), ("All files", "*.*")],
-        )
-        if path:
-            self.output_path.set(path)
-
-    def _generate(self) -> None:
-        path = self.input_path.get().strip()
-        if not path:
-            messagebox.showwarning("提示", "请先选择图片")
+    def _start_processing(self) -> None:
+        if not self.file_list:
+            messagebox.showwarning("提示", "请先添加照片")
             return
-
-        thread = threading.Thread(target=self._generate_worker, daemon=True)
+            
+        if self.is_processing:
+            return
+            
+        self.is_processing = True
+        self.btn_process.config(state=tk.DISABLED)
+        self.progress_var.set(0)
+        
+        thread = threading.Thread(target=self._process_worker, daemon=True)
         thread.start()
+        
+    def _process_worker(self) -> None:
+        total = len(self.file_list)
+        success_count = 0
+        output_dir = self.output_dir.get().strip()
+        
+        for i, path in enumerate(self.file_list):
+            try:
+                self.status_var.set(f"正在处理 ({i+1}/{total}): {os.path.basename(path)}...")
+                
+                # Determine output path
+                if output_dir:
+                    if not os.path.exists(output_dir):
+                        os.makedirs(output_dir)
+                    base = os.path.splitext(os.path.basename(path))[0]
+                    out_path = os.path.join(output_dir, f"{base}_framed.jpg")
+                else:
+                    base, _ = os.path.splitext(path)
+                    out_path = f"{base}_framed.jpg"
+                
+                # Process
+                img = load_image(path)
+                info = read_exif(path)
+                framed = build_frame(
+                    img,
+                    info,
+                    margin_ratio=float(self.margin_ratio.get()),
+                )
+                framed.save(out_path, quality=95)
+                success_count += 1
+                
+            except Exception as e:
+                print(f"Failed to process {path}: {e}")
+            
+            # Update progress
+            progress = ((i + 1) / total) * 100
+            self.progress_var.set(progress)
+            
+        self.status_var.set(f"完成！成功处理 {success_count} / {total} 张照片")
+        self.after(0, self._processing_done)
 
-    def _generate_worker(self) -> None:
-        try:
-            img = load_image(self.input_path.get())
-            info = read_exif(self.input_path.get())
-            framed = build_frame(
-                img,
-                info,
-                margin_ratio=float(self.margin_ratio.get()),
-            )
-            self._show_preview(framed)
-
-            out = self.output_path.get().strip()
-            if not out:
-                base, _ = os.path.splitext(self.input_path.get())
-                out = f"{base}_framed.jpg"
-                self.output_path.set(out)
-            framed.save(out, quality=95)
-        except Exception as exc:
-            self._show_error(str(exc))
-
-    def _show_preview(self, img: Image.Image) -> None:
-        def _update():
-            preview = img.copy()
-            preview.thumbnail((860, 520))
-            self._preview_output = ImageTk.PhotoImage(preview)
-            self.preview_label.configure(image=self._preview_output, text="")
-
-        self.after(0, _update)
-
-    def _show_error(self, msg: str) -> None:
-        self.after(0, lambda: messagebox.showerror("错误", msg))
-
+    def _processing_done(self) -> None:
+        self.is_processing = False
+        self.btn_process.config(state=tk.NORMAL)
+        messagebox.showinfo("完成", "批量处理已完成")
 
 if __name__ == "__main__":
     app = NikonPhotoFrameApp()
